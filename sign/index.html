@@ -184,7 +184,8 @@
     status('契約書の内容をご確認のうえ、いちばん下の欄から署名をお願いします。', 'info');
     $('form-title').textContent = `✍️ ${label}（${p.org || ''}）として署名する`;
     $('form-who').textContent = `${p.org || ''} ${p.rep || ''} 様`;
-    $('signer').value = (p.rep || '').replace(/^(代表社員|代表理事|代表)\s*/, '');
+    // 役職（代表社員・副代表社員・業務執行社員・代表理事・代表 など）を外して名前だけを入れる
+    $('signer').value = (p.rep || '').replace(/^\S*(社員|理事|代表)[\s　]*/, '');
     $('agree-text').textContent = `③ 上記の契約内容（${docData.articleCount ? '全' + docData.articleCount + '条' : '全文'}）に同意します`;
     $('form').hidden = false;
     setupPad();

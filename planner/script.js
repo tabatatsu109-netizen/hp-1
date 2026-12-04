@@ -1865,6 +1865,7 @@ function openPlayerModal(idx = null) {
     document.getElementById('pf-sub').value = p.sub || '';
     document.getElementById('pf-guardian-email').value = p.guardianEmail || '';
     document.getElementById('pf-photo').value = p.photo || '';
+    updatePhotoPreview('player');
     document.getElementById('pf-profile').value = p.profile || '';
   } else {
     title.textContent = '選手を追加';
@@ -1879,6 +1880,7 @@ function openPlayerModal(idx = null) {
     document.getElementById('pf-guardian-email').value = '';
     document.getElementById('pf-photo').value = '';
     document.getElementById('pf-profile').value = '';
+    updatePhotoPreview('player');
   }
   openModal('modal-player');
 }
@@ -3610,8 +3612,12 @@ function getImgbbKey() {
   return localStorage.getItem(getImgbbStoreKey()) || '';
 }
 // プレビュー・解除ボタンの表示を更新する（target: 'result' | 'post'）
+// 写真URLを入れる欄（選手は既存の pf-photo を使う。それ以外は {target}-image）
+function photoUrlInput(target) {
+  return document.getElementById(target === 'player' ? 'pf-photo' : `${target}-image`);
+}
 function updatePhotoPreview(target) {
-  const url = (document.getElementById(`${target}-image`)?.value || '').trim();
+  const url = (photoUrlInput(target)?.value || '').trim();
   const img = document.getElementById(`${target}-image-preview`);
   const clr = document.getElementById(`${target}-image-clear`);
   if (!img) return;
@@ -3619,7 +3625,7 @@ function updatePhotoPreview(target) {
   else { img.removeAttribute('src'); img.style.display = 'none'; if (clr) clr.style.display = 'none'; }
 }
 function clearPickedPhoto(target) {
-  const input = document.getElementById(`${target}-image`);
+  const input = photoUrlInput(target);
   if (input) input.value = '';
   updatePhotoPreview(target);
 }
@@ -3686,7 +3692,7 @@ async function uploadPhotoFile(file, target) {
     const data = await res.json();
     const url = data && data.data && (data.data.display_url || data.data.url);
     if (!url) throw new Error('ImgBB error');
-    const urlInput = document.getElementById(`${target}-image`);
+    const urlInput = photoUrlInput(target);
     if (urlInput) urlInput.value = url;
     updatePhotoPreview(target);
     showToast('写真をアップロードしました ✓', 'success');
@@ -3743,8 +3749,10 @@ function bindPhotoDrop() {
   document.addEventListener('paste', (e) => {
     const item = [...((e.clipboardData && e.clipboardData.items) || [])].find(i => i.kind === 'file' && /^image\//.test(i.type));
     if (!item) return;
-    if (document.querySelector('.modal-overlay.open')) return;
-    const zone = [...document.querySelectorAll('.page.active .photo-drop')].find(z => z.offsetParent !== null);
+    const openModalEl = document.querySelector('.modal-overlay.open');
+    const zone = openModalEl
+      ? openModalEl.querySelector('.photo-drop')
+      : [...document.querySelectorAll('.page.active .photo-drop')].find(z => z.offsetParent !== null);
     if (!zone) return;
     e.preventDefault();
     uploadPhotoFile(item.getAsFile(), zone.dataset.photoTarget);

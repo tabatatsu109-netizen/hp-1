@@ -1409,9 +1409,22 @@
             <input class="form-input" type="email" id="pf-guardian-email" placeholder="guardian@example.com">
           </div>
         </div>
-        <div class="form-group">
-          <label class="form-label">写真URL（任意）</label>
-          <input class="form-input" type="url" id="pf-photo" placeholder="https://...">
+        <div class="form-group photo-drop" data-photo-target="player">
+          <label class="form-label">写真（任意）</label>
+          <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer" id="player-image-btn">📷 写真を選ぶ
+              <input type="file" accept="image/*" style="display:none" onchange="uploadPhoto(this, 'player')">
+            </label>
+            <button class="btn btn-ghost btn-sm" type="button" id="player-image-clear" style="display:none" onclick="clearPickedPhoto('player')">✕ 解除</button>
+          </div>
+          <div id="player-image-status" style="display:none;font-size:13px;color:var(--c-muted);padding:6px 0">⏳ アップロード中...</div>
+          <div id="player-image-nokey" style="display:none;background:#fffbea;border:1px solid #f4c430;border-radius:10px;padding:10px 12px;font-size:12.5px;color:#5a4a00;line-height:1.7;margin-bottom:6px">
+            スマホの写真を使うには、設定ページで <strong>ImgBB APIキー</strong>（無料）を保存してください。
+          </div>
+          <img id="player-image-preview" style="display:none;width:120px;height:120px;object-fit:cover;border-radius:12px;margin-bottom:6px" alt="選手写真のプレビュー">
+          <input class="form-input" type="url" id="pf-photo" placeholder="または画像URLを貼り付け https://..." oninput="updatePhotoPreview('player')">
+          <div style="font-size:11.5px;color:var(--c-muted);margin-top:4px">スマホのアルバムから選べます。ホームページの選手紹介に表示されます</div>
+          <div class="photo-drop-hint">💻 パソコンでは、この枠に画像をドラッグ＆ドロップ、または Ctrl＋V で貼り付けできます</div>
         </div>
         <div class="form-group">
           <label class="form-label">プロフィール（任意）</label>
@@ -1688,6 +1701,6 @@
 
 </div><!-- /#app -->
 <script src="mp-config.js?v=20260831d"></script>
-<script src="script.js?v=20261113d"></script>
+<script src="script.js?v=20261204a"></script>
 </body>
 </html>

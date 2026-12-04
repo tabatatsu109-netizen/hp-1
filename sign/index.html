@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>契約書の確認・署名</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@400;700&family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  /*
+   * 契約書 署名ページ（2026-12-04 作成。リネン管理の「契約・同意」を元にした汎用版）
+   *  - URL: sign/?id=契約ID&as=otsu（乙＝制作側）/ &as=kou（甲＝クラブ側）。as なしは閲覧のみ
+   *  - 契約書の本文は Firebase の /contracts/{契約ID}/doc に置く（公開リポジトリに本文や金額を載せないため）
+   *  - 署名は /contracts/{契約ID}/signatures/{kou|otsu} に一度だけ書ける（Firebaseルールで上書き禁止）
+   *  - 手順は clubs\alaserio\資料\契約書\署名ページの使い方.md
+   */
+  :root { --ink: #1b1b1f; --sub: #5b5f6a; --line: #d7d9de; --navy: #141f47; --accent: #f77f00; --ok: #1f8a4c; --err: #c0392b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Noto Serif JP', serif; color: var(--ink); background: #eef0f3; font-size: 15px; line-height: 1.9; }
+  .sheet { max-width: 210mm; margin: 0 auto; background: #fff; padding: 28px 20px 32px; }
+  @media (min-width: 768px) { .sheet { margin: 20px auto; padding: 22mm 22mm 20mm; box-shadow: 0 2px 12px rgba(0,0,0,.08); } }
+  .sans { font-family: 'Noto Sans JP', sans-serif; }
+  .status { font-family: 'Noto Sans JP', sans-serif; border-radius: 10px; padding: 12px 14px; margin-bottom: 18px; font-size: 14px; line-height: 1.7; }
+  .status.info { background: #eef4ff; border: 1px solid #c6d6f5; }
+  .status.ok { background: #e9f7ef; border: 1px solid #b6e1c6; color: #145c33; }
+  .status.err { background: #fdecea; border: 1px solid #f5c2bd; color: var(--err); }
+  h1 { text-align: center; font-size: 21px; letter-spacing: .2em; margin: 6px 0 22px; color: var(--navy); }
+  .body h2 { font-size: 15px; margin: 18px 0 4px; }
+  .body ol { margin: 0; padding-left: 1.6em; }
+  .body ol li { margin-bottom: 2px; }
+  .body ol.sub { list-style: none; padding-left: 1em; }
+  .body ol.sub > li { text-indent: -1em; padding-left: 1em; }
+  .end { margin-top: 22px; }
+  .sign { margin-top: 22px; display: grid; grid-template-columns: 1fr; gap: 22px; }
+  @media (min-width: 640px) { .sign { grid-template-columns: 1fr 1fr; } }
+  .party { border-top: 1px solid var(--ink); padding-top: 8px; line-height: 1.9; }
+  .party .sig { display: block; margin-top: 8px; min-height: 64px; border: 1px dashed var(--sub); border-radius: 4px; text-align: center; color: var(--sub); font-size: 12px; font-family: 'Noto Sans JP', sans-serif; }
+  .party .sig img { max-width: 100%; height: 70px; object-fit: contain; display: block; margin: 4px auto 0; }
+  .party .sig .unsigned { line-height: 64px; }
+  .party .meta { font-family: 'Noto Sans JP', sans-serif; font-size: 11px; color: var(--sub); line-height: 1.6; margin-top: 4px; }
+  .record { margin-top: 20px; font-family: 'Noto Sans JP', sans-serif; font-size: 11px; color: var(--sub); line-height: 1.6; word-break: break-all; }
+
+  /* 署名フォーム */
+  .form { font-family: 'Noto Sans JP', sans-serif; margin-top: 28px; border: 2px solid var(--accent); border-radius: 12px; padding: 16px; background: #fffaf3; }
+  .form h3 { margin: 0 0 10px; font-size: 17px; color: var(--navy); }
+  .form label { display: block; font-weight: 700; font-size: 14px; margin: 12px 0 6px; }
+  .form input[type=text] { width: 100%; font-size: 16px; padding: 10px 12px; border: 1px solid #c9ccd3; border-radius: 8px; min-height: 44px; font-family: inherit; }
+  .pad-wrap { position: relative; background: #fff; border: 1px solid #c9ccd3; border-radius: 8px; }
+  canvas#pad { display: block; width: 100%; height: 170px; touch-action: none; border-radius: 8px; }
+  .pad-ph { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #b3b7bf; pointer-events: none; font-size: 15px; }
+  .check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400 !important; }
+  .check input { width: 22px; height: 22px; margin-top: 3px; flex: none; }
+  .btn { display: inline-block; border: 0; border-radius: 8px; min-height: 44px; padding: 10px 18px; font-size: 15px; font-weight: 700; cursor: pointer; font-family: inherit; }
+  .btn-main { width: 100%; background: var(--accent); color: #fff; margin-top: 16px; font-size: 16px; }
+  .btn-main:disabled { opacity: .6; cursor: wait; }
+  .btn-sub { background: #eceef2; color: var(--ink); margin-top: 8px; font-size: 13px; min-height: 40px; }
+  .btn-print { background: var(--navy); color: #fff; }
+  .actions { text-align: center; margin: 20px 0 6px; font-family: 'Noto Sans JP', sans-serif; }
+
+  @page { size: A4; margin: 14mm 0; }
+  @media print {
+    body { background: #fff; font-size: 13.5px; }
+    .sheet { margin: 0; box-shadow: none; padding: 4mm 22mm; max-width: none; }
+    .status, .form, .actions { display: none !important; }
+    .sign { grid-template-columns: 1fr 1fr; break-inside: avoid; }
+    .body h2 { break-after: avoid; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <div id="status" class="status info">契約書を読み込んでいます…</div>
+  <div id="doc" hidden>
+    <h1 id="doc-title"></h1>
+    <div class="body" id="doc-body"></div>
+    <p class="end" id="doc-end"></p>
+    <p id="doc-date"></p>
+    <div class="sign">
+      <div class="party" id="party-kou"></div>
+      <div class="party" id="party-otsu"></div>
+    </div>
+    <div class="record" id="record"></div>
+  </div>
+
+  <div class="actions" id="actions" hidden>
+    <button class="btn btn-print" type="button" onclick="window.print()">📄 署名入りの契約書を表示・PDF保存</button>
+  </div>
+
+  <form class="form" id="form" hidden>
+    <h3 id="form-title">✍️ 署名する</h3>
+    <div id="form-who" style="font-size:13.5px;color:var(--sub)"></div>
+    <label for="signer">① お名前 *</label>
+    <input type="text" id="signer" autocomplete="name" maxlength="60" required>
+    <label>② 手書き署名 *（枠の中に指またはマウスで署名してください）</label>
+    <div class="pad-wrap">
+      <canvas id="pad" aria-label="手書き署名の枠"></canvas>
+      <div class="pad-ph" id="pad-ph">ここに署名</div>
+    </div>
+    <button class="btn btn-sub" type="button" id="pad-clear">署名を消してやり直す</button>
+    <label class="check"><input type="checkbox" id="agree"> <span id="agree-text">③ 上記の契約内容に同意します</span></label>
+    <button class="btn btn-main" type="submit" id="submit">✓ 署名して同意する</button>
+    <div style="font-size:12px;color:var(--sub);margin-top:10px;line-height:1.6">送信すると、署名日時・お名前・署名の画像・ご利用の端末の情報が記録されます。送信後の取り消し・書き直しはできません。</div>
+  </form>
+</div>
+
+<script>
+(function () {
+  const FB = 'https://hp-1-d7bce-default-rtdb.asia-southeast1.firebasedatabase.app';
+  const params = new URLSearchParams(location.search);
+  const cid = params.get('id') || '';
+  const as = params.get('as');                 // 'kou' | 'otsu' | null
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+  const status = (msg, cls) => { const el = $('status'); el.className = 'status ' + (cls || 'info'); el.innerHTML = msg; el.hidden = false; };
+  const fmt = (t) => new Date(t).toLocaleString('ja-JP', { year:'numeric', month:'long', day:'numeric', hour:'2-digit', minute:'2-digit' });
+
+  let docData = null, docHash = '';
+
+  async function sha256(text) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  function renderParty(key, label, sig) {
+    const p = (docData.parties || {})[key] || {};
+    const sigHtml = sig
+      ? `<img src="${esc(sig.signImage)}" alt="${esc(label)}の署名">`
+      : '<span class="unsigned">（未署名）</span>';
+    const meta = sig ? `署名者：${esc(sig.name)}<br>署名日時：${esc(fmt(sig.signedAt))}` : '';
+    $('party-' + key).innerHTML =
+      `<b>${esc(label)}</b><br>${esc(p.address || '')}<br>${esc(p.org || '')}<br>${esc(p.rep || '')}` +
+      (p.note ? `<br><small>${esc(p.note)}</small>` : '') +
+      `<span class="sig">${sigHtml}</span><div class="meta">${meta}</div>`;
+  }
+
+  async function load() {
+    if (!/^[A-Za-z0-9_-]{16,}$/.test(cid)) { status('URLが正しくありません。送られてきたリンクをもう一度開いてください。', 'err'); return; }
+    let data;
+    try {
+      const res = await fetch(`${FB}/contracts/${cid}.json`, { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      data = await res.json();
+    } catch (e) {
+      status('契約書を読み込めませんでした。通信状況を確認して、ページを再読み込みしてください。', 'err'); return;
+    }
+    if (!data || !data.doc) { status('契約書が見つかりません。送られてきたリンクをもう一度開いてください。', 'err'); return; }
+    docData = data.doc;
+    const sigs = data.signatures || {};
+    docHash = await sha256(docData.bodyHtml || '');
+
+    document.title = `${docData.title || '契約書'}｜確認・署名`;
+    $('doc-title').textContent = docData.title || '契約書';
+    $('doc-body').innerHTML = docData.bodyHtml || '';  // 本文は管理者だけが書ける場所（ルールで書き込み不可）
+    $('doc-end').textContent = docData.endText || '';
+    $('doc-date').textContent = docData.date || '';
+    renderParty('kou', '甲', sigs.kou);
+    renderParty('otsu', '乙', sigs.otsu);
+    const rec = [];
+    ['otsu', 'kou'].forEach(k => {
+      const s = sigs[k]; if (!s) return;
+      rec.push(`${k === 'kou' ? '甲' : '乙'}：${esc(s.name)}／${esc(fmt(s.signedAt))}／文書ハッシュ ${esc((s.docHash || '').slice(0, 16))}…`);
+    });
+    $('record').innerHTML = rec.length ? `【署名の記録】契約ID ${esc(cid)}<br>${rec.join('<br>')}` : '';
+    $('doc').hidden = false;
+
+    const both = sigs.kou && sigs.otsu;
+    if (both) {
+      status('✅ 甲・乙の両方の署名がそろい、契約が締結されました。下のボタンから署名入りの契約書をPDFで保存できます。', 'ok');
+      $('actions').hidden = false;
+      return;
+    }
+    if (as !== 'kou' && as !== 'otsu') {
+      status(`この契約書は現在、${sigs.otsu ? '乙は署名済み' : '乙は未署名'}・${sigs.kou ? '甲は署名済み' : '甲は未署名'}です。（閲覧のみ）`, 'info');
+      return;
+    }
+    if (sigs[as]) {
+      status(`${as === 'kou' ? '甲' : '乙'}の署名は完了しています（${esc(fmt(sigs[as].signedAt))}）。相手方の署名をお待ちください。`, 'ok');
+      return;
+    }
+    // 署名フォーム
+    const label = as === 'kou' ? '甲' : '乙';
+    const p = (docData.parties || {})[as] || {};
+    status('契約書の内容をご確認のうえ、いちばん下の欄から署名をお願いします。', 'info');
+    $('form-title').textContent = `✍️ ${label}（${p.org || ''}）として署名する`;
+    $('form-who').textContent = `${p.org || ''} ${p.rep || ''} 様`;
+    $('signer').value = (p.rep || '').replace(/^(代表社員|代表理事|代表)\s*/, '');
+    $('agree-text').textContent = `③ 上記の契約内容（${docData.articleCount ? '全' + docData.articleCount + '条' : '全文'}）に同意します`;
+    $('form').hidden = false;
+    setupPad();
+  }
+
+  // ===== 手書き署名パッド（リネン管理と同じ仕組み）=====
+  let ctx = null, drawn = false;
+  function setupPad() {
+    const c = $('pad');
+    const fit = () => {
+      const r = c.getBoundingClientRect();
+      c.width = Math.round(r.width * 2); c.height = Math.round(r.height * 2);
+      ctx = c.getContext('2d');
+      ctx.scale(2, 2); ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111';
+      drawn = false; $('pad-ph').style.display = '';
+    };
+    fit();
+    let down = false;
+    const pos = (e) => { const r = c.getBoundingClientRect(); const t = e.touches ? e.touches[0] : e; return { x: t.clientX - r.left, y: t.clientY - r.top }; };
+    const start = (e) => { e.preventDefault(); down = true; const p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); };
+    const move = (e) => { if (!down) return; e.preventDefault(); const p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); if (!drawn) { drawn = true; $('pad-ph').style.display = 'none'; } };
+    const end = () => { down = false; };
+    c.addEventListener('mousedown', start); c.addEventListener('mousemove', move); window.addEventListener('mouseup', end);
+    c.addEventListener('touchstart', start, { passive: false }); c.addEventListener('touchmove', move, { passive: false }); c.addEventListener('touchend', end);
+    $('pad-clear').addEventListener('click', fit);
+  }
+
+  // 署名画像は白背景のJPEGにして容量を抑える
+  function padImage() {
+    const c = $('pad');
+    const out = document.createElement('canvas');
+    out.width = 600; out.height = Math.round(600 * c.height / c.width);
+    const o = out.getContext('2d');
+    o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height);
+    o.drawImage(c, 0, 0, out.width, out.height);
+    return out.toDataURL('image/jpeg', 0.8);
+  }
+
+  $('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = $('signer').value.trim();
+    if (!name) { alert('お名前を入力してください'); return; }
+    if (!drawn) { alert('手書き署名をお願いします'); return; }
+    if (!$('agree').checked) { alert('同意のチェックを入れてください'); return; }
+    if (!confirm('この内容で署名します。送信後は取り消せません。よろしいですか？')) return;
+    const btn = $('submit'); btn.disabled = true; btn.textContent = '送信中…';
+    const rec = {
+      name,
+      signImage: padImage(),
+      signedAt: { '.sv': 'timestamp' },   // Firebase のサーバー時刻
+      clientTime: new Date().toISOString(),
+      agent: navigator.userAgent.slice(0, 200),
+      docHash,
+      docVersion: docData.version || '',
+    };
+    try {
+      const res = await fetch(`${FB}/contracts/${cid}/signatures/${as}.json`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rec) });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      $('form').hidden = true;
+      window.scrollTo(0, 0);
+      await load();
+    } catch (err) {
+      btn.disabled = false; btn.textContent = '✓ 署名して同意する';
+      alert('送信できませんでした。すでに署名済みか、通信に失敗した可能性があります。ページを再読み込みして確認してください。（' + err.message + '）');
+    }
+  });
+
+  load();
+})();
+</script>
+</body>
+</html>

@@ -34,6 +34,10 @@ input,select,textarea{font-family:inherit}
   #inv .meta td{border:1px solid #ddd;padding:5px 8px}
   #inv .meta td:first-child{background:#f0faf0;font-weight:700;width:110px}
 }
+.pf-grid{display:grid;grid-template-columns:1fr;gap:0 12px}
+.pd-btns{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;width:100%}
+@media(min-width:640px){.pd-btns{width:auto}}
+@media(min-width:640px){.pf-grid{grid-template-columns:1fr 1fr}}
 </style>
 </head>
 <body>
@@ -46,7 +50,10 @@ input,select,textarea{font-family:inherit}
 "use strict";
 
 /* ───────── DATA（クラブ固有情報は shop-config.js で設定） ───────── */
-var PRODS = SHOP_CONFIG.products;
+// 商品データ：管理画面の「商品管理」で保存した一覧（Firebase /clubs/{clubId}/shopCatalog）を優先する。
+// まだ保存されていない間は shop-config.js の products を使う（2026-12-09 追加）
+var PRODS = JSON.parse(JSON.stringify(SHOP_CONFIG.products || []));
+var CATALOG_SAVED = false;   // Firebase に商品一覧が保存済みか
 var CATS = SHOP_CONFIG.productCats;
 var TEAMS = SHOP_CONFIG.teams;
 var PAYS = SHOP_CONFIG.payMethods;
@@ -118,6 +125,53 @@ var FB_ORDERS_URL = SHOP_CONFIG.firebaseUrl + "/shops/" + SHOP_CONFIG.clubId + "
 var FB_IMAGES_URL = SHOP_CONFIG.firebaseUrl + "/clubs/" + SHOP_CONFIG.clubId + "/shopImages";
 // 管理用設定（imgbbキー等。公開読み取り不可の領域）
 var FB_ADMIN_URL = SHOP_CONFIG.firebaseUrl + "/shops/" + SHOP_CONFIG.clubId + "/admin";
+// 商品一覧（管理画面から追加・編集。公開読み取り可・書き込みはクラブアカウントのみ）
+var FB_CATALOG_URL = SHOP_CONFIG.firebaseUrl + "/clubs/" + SHOP_CONFIG.clubId + "/shopCatalog";
+
+function normalizeProduct(x){
+  return {
+    id: Number(x.id),
+    name: String(x.name || ""),
+    brand: String(x.brand || ""),
+    desc: String(x.desc || ""),
+    price: Math.max(0, Math.round(Number(x.price) || 0)),
+    cat: String(x.cat || "その他"),
+    sizes: (Array.isArray(x.sizes) && x.sizes.length) ? x.sizes.map(String) : ["フリー"],
+    reqJ: !!x.reqJ,
+    reqJU: !!x.reqJU,
+    hidden: !!x.hidden
+  };
+}
+// 商品一覧を読み込む（無ければ shop-config.js のまま）
+function loadCatalog(){
+  return fetch(FB_CATALOG_URL + ".json", { cache: "no-store" }).then(function(res){
+    if(!res.ok) throw new Error("HTTP " + res.status);
+    return res.json();
+  }).then(function(list){
+    if(!list) return;
+    var arr = Array.isArray(list) ? list : Object.keys(list).map(function(k){ return list[k]; });
+    arr = arr.filter(function(x){ return x && x.id != null && x.name; }).map(normalizeProduct);
+    if(!arr.length) return;
+    var imgs = {};
+    PRODS.forEach(function(p){ if(p.img) imgs[p.id] = p.img; });
+    PRODS = arr;
+    PRODS.forEach(function(p){ if(imgs[p.id]) p.img = imgs[p.id]; });
+    CATALOG_SAVED = true;
+  }).catch(function(){ /* 読めない時は shop-config.js の商品を表示 */ });
+}
+// 商品一覧を丸ごと保存する（写真は shopImages に別保存なので含めない）
+function saveCatalog(list){
+  var data = list.map(function(p){ var c = normalizeProduct(p); return c; });
+  return authParam().then(function(a){
+    return fetch(FB_CATALOG_URL + ".json?auth=" + encodeURIComponent(a), {
+      method: "PUT", headers: {"Content-Type":"application/json"}, body: JSON.stringify(data)
+    });
+  }).then(function(res){
+    if(!res.ok) throw new Error("HTTP " + res.status);
+    CATALOG_SAVED = true;
+    return data;
+  });
+}
 
 // 管理画面でアップロードされた商品写真を読み込んで反映する
 function loadProductImages() {
@@ -210,7 +264,9 @@ var S = {
   loadingAdmin:false,
   statusUpdating:null,
   deletingOid:null,
-  ordersLoaded:false
+  ordersLoaded:false,
+  editPid:null,        // 商品管理：編集中の商品ID（"new" は新規）
+  savingCatalog:false
 };
 
 function selFor(p){
@@ -450,7 +506,8 @@ function productsSectionHtml(){
     var active = c===S.cat;
     return '<button onclick=\'App.setCat("'+c+'")\' style="white-space:nowrap;padding:7px 16px;border-radius:99px;border:'+(active?("2px solid "+G.g1):"2px solid #ccc")+';background:'+(active?G.g1:"#fff")+';color:'+(active?"#fff":"#555")+';font-weight:700;font-size:13px">'+esc(c)+'</button>';
   }).join("");
-  var list = (S.cat==="すべて" ? PRODS : PRODS.filter(function(p){ return p.cat===S.cat; }));
+  var shown = PRODS.filter(function(p){ return !p.hidden; });
+  var list = (S.cat==="すべて" ? shown : shown.filter(function(p){ return p.cat===S.cat; }));
   var prodsHtml = list.map(productCardHtml).join("");
   return (
     '<div style="max-width:1200px;margin:0 auto;padding:36px 16px 60px">'+
@@ -644,7 +701,7 @@ function loginPageHtml(){
 
 /* ───────── ADMIN PAGE ───────── */
 function adminHeaderHtml(){
-  var tabs = [["dash","📊 ダッシュボード"],["orders","📋 注文一覧"],["stats","📈 商品別集計"],["photos","🖼 商品写真"]];
+  var tabs = [["dash","📊 ダッシュボード"],["orders","📋 注文一覧"],["stats","📈 商品別集計"],["products","📦 商品管理"],["photos","🖼 商品写真"]];
   var tabsHtml = tabs.map(function(pair){
     var t=pair[0], l=pair[1];
     var active = S.adminTab===t;
@@ -767,7 +824,7 @@ function statsTabHtml(){
   var stats = adminStatsCalc();
   var body = stats.length ? stats.map(function(p){
     var icon = p.cat==="ソックス"?"🧦":p.cat==="バッグ"?"🎒":p.cat==="ボトムス"?"👖":"👕";
-    var szs = p.sizes.map(function(s){
+    var szs = Object.keys(p.sc).map(function(s){
       return '<div style="background:#f8faf8;border-radius:8px;padding:8px 12px;text-align:center;min-width:52px"><div style="font-size:9px;color:#888;margin-bottom:2px">'+esc(s)+'</div><div style="font-size:18px;font-weight:900;color:'+G.g1+'">'+(p.sc[s]||0)+'</div><div style="font-size:9px;color:#bbb">点</div></div>';
     }).join("");
     return (
@@ -812,8 +869,97 @@ function photosTabHtml(){
     keySetup + rows
   );
 }
+/* ───────── 商品管理（追加・編集・並べ替え・非表示）───────── */
+function catOptions(sel){
+  var cats = CATS.filter(function(c){ return c !== "すべて"; });
+  if(sel && cats.indexOf(sel) < 0) cats.push(sel);
+  return cats.map(function(c){ return '<option'+(c===sel?' selected':'')+'>'+esc(c)+'</option>'; }).join("");
+}
+function productFormHtml(p){
+  var isNew = !p;
+  p = p || {name:"",brand:"",desc:"",price:"",cat:(CATS[1]||"その他"),sizes:["S","M","L"],reqJ:false,reqJU:false};
+  var inp = 'width:100%;padding:10px 12px;border:1.5px solid #ddd;border-radius:8px;font-size:14px;min-height:44px';
+  var lb = 'display:block;font-size:12px;font-weight:700;color:#555;margin:10px 0 4px';
+  return (
+    '<div style="background:#fff;border:2px solid '+G.g1+';border-radius:12px;padding:16px;margin-bottom:12px;box-shadow:0 2px 10px rgba(0,0,0,.08)">'+
+      '<div style="font-weight:900;font-size:15px;color:'+G.g3+';margin-bottom:4px">'+(isNew?'＋ 新しい商品':'✏️ 商品を編集')+'</div>'+
+      '<label style="'+lb+'">商品名 *</label><input id="pf_name" style="'+inp+'" maxlength="60" value="'+esc(p.name)+'" placeholder="例：ピステ上下セット">'+
+      '<div class="pf-grid">'+
+        '<div><label style="'+lb+'">価格（税込・円） *</label><input id="pf_price" type="number" inputmode="numeric" min="0" step="1" style="'+inp+'" value="'+esc(p.price)+'" placeholder="例：6500"></div>'+
+        '<div><label style="'+lb+'">カテゴリー</label><select id="pf_cat" style="'+inp+'">'+catOptions(p.cat)+'</select></div>'+
+      '</div>'+
+      '<label style="'+lb+'">サイズ（カンマ区切り） *</label><input id="pf_sizes" style="'+inp+'" value="'+esc(p.sizes.join(", "))+'" placeholder="例：140, 150, 160, S, M, L（サイズがない商品は「フリー」）">'+
+      '<label style="'+lb+'">ブランド（任意）</label><input id="pf_brand" style="'+inp+'" maxlength="40" value="'+esc(p.brand)+'">'+
+      '<label style="'+lb+'">説明（任意）</label><textarea id="pf_desc" rows="2" style="'+inp+';min-height:64px">'+esc(p.desc)+'</textarea>'+
+      '<label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;min-height:44px"><input id="pf_reqJU" type="checkbox" style="width:20px;height:20px"'+(p.reqJU?' checked':'')+'> ジュニアユースの必需品（入会時に必要）として表示</label>'+
+      '<label style="display:flex;align-items:center;gap:8px;font-size:13px;min-height:44px"><input id="pf_reqJ" type="checkbox" style="width:20px;height:20px"'+(p.reqJ?' checked':'')+'> ジュニアの必需品として表示</label>'+
+      '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">'+
+        '<button onclick="App.saveProduct()" '+(S.savingCatalog?'disabled':'')+' style="flex:1;min-width:140px;padding:12px;background:'+G.g1+';color:#fff;border-radius:8px;font-weight:900;font-size:14px;'+(S.savingCatalog?'opacity:.6':'')+'">'+(S.savingCatalog?'保存中…':'💾 保存する')+'</button>'+
+        '<button onclick="App.cancelProductEdit()" style="padding:12px 16px;background:#eee;color:#333;border-radius:8px;font-weight:700;font-size:13px">キャンセル</button>'+
+      '</div>'+
+      '<div style="font-size:11px;color:#999;margin-top:8px">写真は保存後に「🖼 商品写真」タブから追加できます。</div>'+
+    '</div>'
+  );
+}
+function productsTabHtml(){
+  var rows = PRODS.map(function(p, i){
+    if(S.editPid === p.id) return productFormHtml(p);
+    var thumb = p.img
+      ? '<img src="'+esc(p.img)+'" alt="" style="width:52px;height:52px;object-fit:cover;border-radius:8px;flex-shrink:0">'
+      : '<div style="width:52px;height:52px;border-radius:8px;background:#eef2ee;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0">📦</div>';
+    var hid = p.hidden ? '<span style="font-size:10px;background:#999;color:#fff;border-radius:4px;padding:1px 6px;margin-left:6px">非表示</span>' : '';
+    var btn = 'padding:8px 10px;border-radius:8px;font-size:12px;font-weight:700;min-height:40px;border:1px solid #ddd;background:#fff;color:#333';
+    return '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;background:#fff;border-radius:10px;padding:10px 12px;margin-bottom:8px;box-shadow:0 1px 4px rgba(0,0,0,.05);'+(p.hidden?'opacity:.6':'')+'">'+
+      thumb+
+      '<div style="flex:1;min-width:0"><div style="font-weight:700;font-size:13px">'+esc(p.name)+hid+'</div>'+
+        '<div style="font-size:11px;color:#888">'+fmt(p.price)+'・'+esc(p.cat)+'・'+esc(p.sizes.join("/"))+'</div></div>'+
+      '<div class="pd-btns">'+
+        '<button onclick="App.moveProduct('+p.id+',-1)" '+(i===0?'disabled':'')+' style="'+btn+(i===0?';opacity:.3':'')+'" aria-label="上へ">↑</button>'+
+        '<button onclick="App.moveProduct('+p.id+',1)" '+(i===PRODS.length-1?'disabled':'')+' style="'+btn+(i===PRODS.length-1?';opacity:.3':'')+'" aria-label="下へ">↓</button>'+
+        '<button onclick="App.editProduct('+p.id+')" style="'+btn+';background:'+G.g1+';color:#fff;border-color:'+G.g1+'">編集</button>'+
+        '<button onclick="App.toggleProductHidden('+p.id+')" style="'+btn+'">'+(p.hidden?'表示に戻す':'非表示')+'</button>'+
+        '<button onclick="App.deleteProduct('+p.id+')" style="'+btn+';color:#b33;border-color:#e6c9c9">削除</button>'+
+      '</div>'+
+    '</div>';
+  }).join("");
+  var note = CATALOG_SAVED ? '' :
+    '<div style="background:#eef4ff;border:1px solid #c6d6f5;border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:12.5px;color:#334;line-height:1.7">いま表示しているのは初期設定の商品です。追加・編集して保存すると、以後はこの画面の内容がショップに表示されます。</div>';
+  return (
+    '<div style="font-weight:900;font-size:26px;letter-spacing:2px;margin-bottom:8px;color:'+G.g3+';font-family:\'Barlow Condensed\',sans-serif">PRODUCTS</div>'+
+    '<div style="color:#888;font-size:13px;margin-bottom:12px">商品の追加・編集・並べ替えができます。保存するとショップにすぐ反映されます。過去に注文がある商品は、削除の代わりに「非表示」にしてください。</div>'+
+    note+
+    (S.editPid === "new" ? productFormHtml(null) : '<button onclick="App.editProduct(\'new\')" style="width:100%;padding:13px;background:'+G.g3+';color:#fff;border-radius:10px;font-weight:900;font-size:14px;margin-bottom:12px">＋ 商品を追加する</button>')+
+    rows
+  );
+}
+function hasOrdersFor(pid){
+  return S.orders.some(function(o){ return (o.items||[]).some(function(i){ return i.pid === pid; }); });
+}
+function nextProductId(){
+  var max = 0;
+  PRODS.forEach(function(p){ if(p.id > max) max = p.id; });
+  S.orders.forEach(function(o){ (o.items||[]).forEach(function(i){ if(Number(i.pid) > max) max = Number(i.pid); }); });
+  return max + 1;
+}
+// 一覧を保存して画面に反映（失敗したら元に戻す）
+function commitCatalog(next, okMsg){
+  var prev = PRODS;
+  S.savingCatalog = true; render();
+  return saveCatalog(next).then(function(){
+    var imgs = {};
+    prev.forEach(function(p){ if(p.img) imgs[p.id] = p.img; });
+    PRODS = next.map(function(p){ var c = normalizeProduct(p); if(imgs[c.id]) c.img = imgs[c.id]; return c; });
+    S.savingCatalog = false; S.editPid = null;
+    render(); showToast(okMsg);
+  }).catch(function(err){
+    console.error(err);
+    S.savingCatalog = false; render();
+    showError("保存できませんでした。クラブアカウントでログインしているか、通信環境をご確認ください。");
+  });
+}
+
 function adminPageHtml(){
-  var tabContent = S.adminTab==="dash"?dashboardHtml():S.adminTab==="orders"?ordersTabHtml():S.adminTab==="stats"?statsTabHtml():photosTabHtml();
+  var tabContent = S.adminTab==="dash"?dashboardHtml():S.adminTab==="orders"?ordersTabHtml():S.adminTab==="stats"?statsTabHtml():S.adminTab==="products"?productsTabHtml():photosTabHtml();
   return (
     '<div style="background:'+G.lt+';min-height:100vh">'+
       adminHeaderHtml()+
@@ -996,6 +1142,62 @@ window.App = {
   downloadOrderListCsv: downloadOrderListCsv,
   downloadOrderDetailCsv: downloadOrderDetailCsv,
 
+  /* ── 商品管理 ── */
+  editProduct: function(pid){ S.editPid = pid; render(); window.scrollTo(0, 0); },
+  cancelProductEdit: function(){ S.editPid = null; render(); },
+  saveProduct: function(){
+    if(S.savingCatalog) return;
+    var v = function(id){ var el = document.getElementById(id); return el ? el.value : ""; };
+    var name = v("pf_name").trim();
+    var price = Number(v("pf_price"));
+    var sizes = v("pf_sizes").split(/[,、，]/).map(function(s){ return s.trim(); }).filter(Boolean);
+    if(!name){ showError("商品名を入力してください"); return; }
+    if(!(price >= 0) || v("pf_price") === ""){ showError("価格を数字で入力してください"); return; }
+    if(!sizes.length) sizes = ["フリー"];
+    var data = {
+      name: name, price: Math.round(price), cat: v("pf_cat") || "その他", sizes: sizes,
+      brand: v("pf_brand").trim(), desc: v("pf_desc").trim(),
+      reqJU: !!(document.getElementById("pf_reqJU") || {}).checked,
+      reqJ: !!(document.getElementById("pf_reqJ") || {}).checked
+    };
+    var next;
+    if(S.editPid === "new"){
+      next = PRODS.concat([Object.assign({ id: nextProductId(), hidden: false }, data)]);
+    } else {
+      next = PRODS.map(function(p){ return p.id === S.editPid ? Object.assign({}, p, data) : p; });
+    }
+    commitCatalog(next, S.editPid === "new" ? "商品を追加しました ✓" : "商品を更新しました ✓");
+  },
+  moveProduct: function(pid, d){
+    if(S.savingCatalog) return;
+    var i = PRODS.map(function(p){ return p.id; }).indexOf(pid), j = i + d;
+    if(i < 0 || j < 0 || j >= PRODS.length) return;
+    var next = PRODS.slice(); var t = next[i]; next[i] = next[j]; next[j] = t;
+    commitCatalog(next, "並び順を保存しました ✓");
+  },
+  toggleProductHidden: function(pid){
+    if(S.savingCatalog) return;
+    var next = PRODS.map(function(p){ return p.id === pid ? Object.assign({}, p, { hidden: !p.hidden }) : p; });
+    var nowHidden = next.filter(function(p){ return p.id === pid; })[0].hidden;
+    commitCatalog(next, nowHidden ? "ショップに表示しないようにしました" : "ショップに表示するようにしました");
+  },
+  deleteProduct: function(pid){
+    if(S.savingCatalog) return;
+    var p = PRODS.filter(function(x){ return x.id === pid; })[0];
+    if(!p) return;
+    if(!S.ordersLoaded){ showError("注文データを読み込んでから操作してください（🔄 最新を取得）"); return; }
+    if(hasOrdersFor(pid)){
+      if(!confirm("「"+p.name+"」には過去の注文があるため、削除せず「非表示」にします。\n（注文一覧・集計はそのまま残ります）")) return;
+      return App.toggleProductHidden(pid);
+    }
+    if(!confirm("「"+p.name+"」を削除します。よろしいですか？\n※この操作は取り消せません")) return;
+    var next = PRODS.filter(function(x){ return x.id !== pid; });
+    commitCatalog(next, "商品を削除しました").then(function(){
+      // 写真の登録も消す（失敗しても商品の削除はそのまま）
+      authParam().then(function(a){ return fetch(FB_IMAGES_URL + "/" + pid + ".json?auth=" + encodeURIComponent(a), { method:"DELETE" }); }).catch(function(){});
+    });
+  },
+
   /* ── 商品写真管理 ── */
   uploadProductImage: function(pid, input){
     var file = input.files && input.files[0];
@@ -1109,7 +1311,7 @@ window.__gateTry = function(){
   if(v && v.toUpperCase() === String(SHOP_CONFIG.gatePassword).toUpperCase()){
     localStorage.setItem(GATE_KEY, "ok");
     render();
-    loadProductImages();
+    loadCatalog().then(function(){ render(); loadProductImages(); });
   } else {
     var er = document.getElementById("gateErr");
     if(er) er.textContent = "パスワードが違います";
@@ -1119,7 +1321,7 @@ window.__gateTry = function(){
 // 注文データは管理者ログイン後にのみ取得する（保護者側は読み取り不可）
 if(gateOk()){
   render();
-  loadProductImages();
+  loadCatalog().then(function(){ render(); loadProductImages(); });
 } else {
   renderGate();
 }
